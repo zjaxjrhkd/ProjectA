@@ -1,0 +1,78 @@
+{
+  "name": "Publish ProjectA WebGL",
+  "on": {
+    "push": {
+      "branches": [
+        "codex/webgl"
+      ],
+      "paths": [
+        "index.html",
+        "Build/**",
+        "StreamingAssets/**",
+        ".github/workflows/publish-pages.yml"
+      ]
+    },
+    "workflow_dispatch": {}
+  },
+  "permissions": {
+    "contents": "read",
+    "pages": "read"
+  },
+  "concurrency": {
+    "group": "projecta-pages",
+    "cancel-in-progress": false
+  },
+  "jobs": {
+    "package": {
+      "runs-on": "ubuntu-latest",
+      "timeout-minutes": 15,
+      "steps": [
+        {
+          "name": "Retrieve exact build including LFS content",
+          "uses": "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+          "with": {
+            "lfs": true,
+            "persist-credentials": false
+          }
+        },
+        {
+          "name": "Configure Pages",
+          "uses": "actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b"
+        },
+        {
+          "name": "Verify and stage only the six WebGL files",
+          "shell": "bash",
+          "run": "python3 - <<'PY'\nfrom pathlib import Path\nimport hashlib, json, shutil\n\nFILES = [{'path': 'Build/ProjectA-WebGL.data', 'bytes': 309753670, 'sha256': '40e2d8c59c39d925a3232da7c58a91d8f84c5d0e59d98a1300e9247733758906'}, {'path': 'Build/ProjectA-WebGL.framework.js', 'bytes': 514168, 'sha256': 'fb705bf701061dc49884b0449f78062f06bc1cfdb9e0b398d0e3e06776f4aaa8'}, {'path': 'Build/ProjectA-WebGL.loader.js', 'bytes': 26982, 'sha256': '96227c0b4eeee5037a00ba08cbb2088f9c0a5b6fd79b55d2b34d58710e8ffdc8'}, {'path': 'Build/ProjectA-WebGL.wasm', 'bytes': 79735939, 'sha256': '5c8f3250fffe3ab3e7b2b1347c2bb9278cfa105f441a6f57b258ae166db4337d'}, {'path': 'index.html', 'bytes': 3216, 'sha256': 'c0628e01934548e2883e103b6c46bf0d1228eebd75396fe6cb71ede2deeb476b'}, {'path': 'StreamingAssets/UnityServicesProjectConfiguration.json', 'bytes': 1113, 'sha256': 'b2de8b8db8e042bd1f975d736a0022901546a5fd7875810a0623e83ce2dd940d'}]\n\ndef verify_file(path, expected_size, expected_hash):\n    if not path.is_file() or path.is_symlink():\n        raise ValueError('Missing or linked file: '+str(path))\n    with path.open('rb') as stream:\n        prefix=stream.read(256)\n    if prefix.startswith(b'version https://git-lfs.github.com/spec/v1'):\n        raise ValueError('Unresolved LFS pointer: '+str(path))\n    if path.stat().st_size != expected_size:\n        raise ValueError('Unexpected file size: '+str(path))\n    digest=hashlib.sha256()\n    with path.open('rb') as stream:\n        for block in iter(lambda: stream.read(4*1024*1024), b''):\n            digest.update(block)\n    if digest.hexdigest() != expected_hash:\n        raise ValueError('Unexpected file content: '+str(path))\n\ndef stage(source, output):\n    assert len(FILES)==6\n    assert sum(row['bytes'] for row in FILES)==390035088\n    assert sum(row['bytes'] for row in FILES)<=500000000\n    for row in FILES:\n        verify_file(source/row['path'], row['bytes'], row['sha256'])\n    with (source/'Build/ProjectA-WebGL.wasm').open('rb') as stream:\n        assert stream.read(8)==b'\\x00asm\\x01\\x00\\x00\\x00'\n    html=(source/'index.html').read_text('utf-8')\n    for value in ['Build/ProjectA-WebGL.loader.js','Build/ProjectA-WebGL.data','Build/ProjectA-WebGL.framework.js','Build/ProjectA-WebGL.wasm','StreamingAssets','createUnityInstance']:\n        assert value in html, value\n    output.mkdir(exist_ok=False)\n    for row in FILES:\n        target=output/row['path']\n        target.parent.mkdir(parents=True,exist_ok=True)\n        shutil.copyfile(source/row['path'],target)\n        verify_file(target,row['bytes'],row['sha256'])\n    assert {str(f.relative_to(output)).replace('\\\\','/') for f in output.rglob('*') if f.is_file()}=={r['path'] for r in FILES}\n    print(json.dumps({'payload_files':6,'payload_bytes':390035088,'all_sha256_match':True,'lfs_pointer_files':0,'source_code_in_payload':False}),flush=True)\n\nif __name__=='__main__':\n    stage(Path('.'),Path('_site'))\nPY\n"
+        },
+        {
+          "name": "Upload verified website",
+          "uses": "actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b",
+          "with": {
+            "path": "_site",
+            "retention-days": 1
+          }
+        }
+      ]
+    },
+    "deploy": {
+      "needs": "package",
+      "runs-on": "ubuntu-latest",
+      "timeout-minutes": 15,
+      "permissions": {
+        "pages": "write",
+        "id-token": "write"
+      },
+      "environment": {
+        "name": "github-pages",
+        "url": "${{ steps.deployment.outputs.page_url }}"
+      },
+      "steps": [
+        {
+          "name": "Publish verified website",
+          "id": "deployment",
+          "uses": "actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e"
+        }
+      ]
+    }
+  }
+}
